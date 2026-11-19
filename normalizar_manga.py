@@ -1,10 +1,13 @@
-#!/usr/bin/env python3
+   #!/usr/bin/env python3
 
 from __future__ import annotations
 
 import argparse
 import io
+import os
+import platform
 import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -65,11 +68,15 @@ def make_comic_info(
     page_names: list[str],
 ) -> bytes:
     root = ET.Element("ComicInfo")
+    # Title identifica este archivo/capítulo; Series identifica el manga.
     chapter_label = f"Cap. {chapter}" if chapter else "Capítulo"
     ET.SubElement(root, "Title").text = f"{title} - {chapter_label}"
     ET.SubElement(root, "Series").text = title
+    # ComicInfo Genre se importa como etiquetas en Calibre.
+    # KoboTouch puede convertir esas etiquetas en colecciones del dispositivo.
     ET.SubElement(root, "Genre").text = f"Manga, {title}"
     if author:
+        # ComicInfo usa Writer como campo estándar para el autor/guionista.
         ET.SubElement(root, "Writer").text = author
     if chapter:
         ET.SubElement(root, "Number").text = chapter
@@ -117,6 +124,7 @@ def process_cbz(
             name = safe_archive_name(info.filename)
             lower_name = name.casefold()
 
+            # Se reemplaza el ComicInfo previo para evitar metadatos duplicados.
             if PurePosixPath(name).name.casefold() == "comicinfo.xml":
                 continue
 
@@ -137,7 +145,6 @@ def process_cbz(
 
     image_entries.sort(key=lambda item: natural_key(item[0]))
 
-    # Nombre convencional reconocido por lectores de cómics y Calibre.
     cover_name = "00000000_cover.jpg"
     existing_names = {name.casefold() for name, _ in image_entries}
     if cover_name.casefold() in existing_names:
@@ -278,6 +285,20 @@ def main() -> int:
     return 1 if failures else 0
 
 
+def open_directory(path: Path) -> None:
+    """Abre un directorio usando el explorador disponible en cada sistema."""
+    system = platform.system()
+
+    if system == "Windows":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif system == "Darwin":
+        subprocess.Popen(["open", str(path)])
+    elif system == "Linux":
+        subprocess.Popen(["xdg-open", str(path)])
+    else:
+        raise OSError(f"Sistema operativo no compatible: {system}")
+
+
 def gui_main() -> int:
     """Interfaz gráfica sencilla basada en Tkinter."""
     import threading
@@ -374,14 +395,25 @@ def gui_main() -> int:
         output_root = Path(output_var.get().strip()).expanduser()
         title = title_var.get().strip()
         target = output_root / title
+
         if target.is_dir():
-            import os
-            os.startfile(str(target))
+            directory = target
         elif output_root.is_dir():
-            import os
-            os.startfile(str(output_root))
+            directory = output_root
         else:
-            messagebox.showinfo("Carpeta no encontrada", "Todavía no existe la carpeta de salida.")
+            messagebox.showinfo(
+                "Carpeta no encontrada",
+                "Todavía no existe la carpeta de salida.",
+            )
+            return
+
+        try:
+            open_directory(directory)
+        except OSError as error:
+            messagebox.showerror(
+                "No se pudo abrir la carpeta",
+                f"No fue posible abrir la carpeta seleccionada:\n{error}",
+            )
 
     ttk.Button(bottom, text="Abrir salida", command=open_output).pack(side="left")
     process_button = ttk.Button(
