@@ -109,7 +109,7 @@ def process_cbz(
     destination: Path,
     title: str,
     author: str,
-    cover_jpeg: bytes,
+    cover_jpeg: bytes | None,
     quality: int,
 ) -> tuple[int, int]:
     image_entries: list[tuple[str, bytes]] = []
@@ -144,6 +144,10 @@ def process_cbz(
         raise ValueError("El CBZ no contiene imágenes JPG, PNG o WebP reconocibles.")
 
     image_entries.sort(key=lambda item: natural_key(item[0]))
+
+    # Si no se indicó una portada externa, usar la primera imagen del CBZ.
+    if cover_jpeg is None:
+        cover_jpeg = image_to_jpeg(image_entries[0][1], quality=quality)
 
     cover_name = "00000000_cover.jpg"
     existing_names = {name.casefold() for name, _ in image_entries}
@@ -214,7 +218,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", required=True, type=Path, help="Carpeta raíz de salida.")
     parser.add_argument("--title", required=True, help="Título/serie del manga.")
     parser.add_argument("--author", required=True, help="Autor del manga (usar comillas si tiene espacios).")
-    parser.add_argument("--cover", required=True, type=Path, help="Imagen de portada (JPG, PNG o WebP).")
+    parser.add_argument("--cover", type=Path, help="Imagen de portada opcional (JPG, PNG o WebP). Si se omite, usa la primera imagen de cada CBZ.")
     parser.add_argument("--quality", type=int, default=92, help="Calidad JPEG para WebP (1-100; predeterminado: 92).")
     return parser.parse_args()
 
@@ -238,7 +242,11 @@ def main() -> int:
         return 2
 
     try:
-        cover_jpeg = load_cover(args.cover.expanduser().resolve())
+        cover_jpeg = (
+            load_cover(args.cover.expanduser().resolve())
+            if args.cover
+            else None
+        )
     except Exception as error:
         print(f"No se pudo cargar la portada: {error}", file=sys.stderr)
         return 2
@@ -358,7 +366,7 @@ def gui_main() -> int:
     ).pack(anchor="w")
     ttk.Label(
         outer,
-        text="Prepara CBZ con metadatos ComicInfo, portada y etiquetas para Calibre/Kobo. Los originales no se modifican.",
+        text="Prepara CBZ con metadatos ComicInfo, portada y etiquetas para Calibre/Kobo. Si no elegís una portada, usa la primera imagen de cada CBZ. Los originales no se modifican.",
     ).pack(anchor="w", pady=(0, 14))
 
     paths = ttk.LabelFrame(outer, text="Carpetas y archivos", padding=10)
@@ -444,7 +452,8 @@ def gui_main() -> int:
         output_root = Path(output_var.get().strip()).expanduser()
         title = title_var.get().strip()
         author = author_var.get().strip()
-        cover_path = Path(cover_var.get().strip()).expanduser()
+        cover_text = cover_var.get().strip()
+        cover_path = Path(cover_text).expanduser() if cover_text else None
 
         if not input_dir.is_dir():
             messagebox.showerror("Falta la carpeta", "Seleccioná una carpeta válida del manga.")
@@ -455,14 +464,14 @@ def gui_main() -> int:
         if not title:
             messagebox.showerror("Falta el título", "Ingresá el título del manga.")
             return
-        if not cover_path.is_file():
-            messagebox.showerror("Falta la portada", "Seleccioná una imagen de portada válida.")
+        if cover_path is not None and not cover_path.is_file():
+            messagebox.showerror("Portada inválida", "La imagen de portada seleccionada no existe o no es válida.")
             return
         try:
             quality = int(quality_var.get())
             if not 1 <= quality <= 100:
                 raise ValueError
-            cover_jpeg = load_cover(cover_path)
+            cover_jpeg = load_cover(cover_path) if cover_path is not None else None
         except Exception as error:
             messagebox.showerror("Datos inválidos", f"No se pudo validar la portada o calidad:\n{error}")
             return
